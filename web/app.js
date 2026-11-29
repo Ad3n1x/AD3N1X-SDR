@@ -1,5 +1,5 @@
 const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s), DB="adenix_sdr_v1", SK="adenix_sdr_settings_v1";
-let leads=JSON.parse(localStorage.getItem(DB)||"[]"), cfg=JSON.parse(localStorage.getItem(SK)||'{"api":"","sender":"QuickCart team","tone":"professional and concise"}'), found=[];
+let leads=JSON.parse(localStorage.getItem(DB)||"[]"), cfg=JSON.parse(localStorage.getItem(SK)||'{"api":"","sender":"Your company team","tone":"professional and concise"}'), found=[];
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const save=()=>{localStorage.setItem(DB,JSON.stringify(leads));render()};
 function settings(){cfg={api:$("#api").value.trim(),sender:$("#sender").value.trim(),tone:$("#tone").value};localStorage.setItem(SK,JSON.stringify(cfg));sessionStorage.setItem("adenix_admin",$("#admin").value)}
@@ -49,7 +49,7 @@ window.manage=id=>{let p=leads.find(x=>x.id===id);let html=`<div><h3>${esc(p.nam
 window.statusSave=async id=>{const p=leads.find(x=>x.id===id);p.status=$("#status").value;save();await persistLead(p);save();$("#modal").classList.add("hide")};
 window.addActivity=async id=>{const p=leads.find(x=>x.id===id),note=$("#activityNote").value.trim();if(!note)return;try{const r=await cloudRequest("/crm/prospects/"+encodeURIComponent(id)+"/activities","POST",{kind:"note",note});p.activities=r.prospect.activities||[...(p.activities||[]),r.activity];save();manage(id);}catch(e){alert(e.message)}};
 window.qualify=async id=>{let p=leads.find(x=>x.id===id);$("#detail").textContent="Scoring…";try{let d=await call("/qualify",{prospect:p});Object.assign(p,{score:d.score,fit:d.fit,reasons:d.reasons,unknowns:d.unknowns});save();await persistLead(p);$("#detail").innerHTML=`<p><b>${esc(d.fit)} · ${d.score}/100</b></p><p>${(d.reasons||[]).map(esc).join("<br>")}</p><p>Unknowns: ${(d.unknowns||[]).map(esc).join(", ")}</p>`}catch(e){$("#detail").textContent=e.message}};
-window.research=async id=>{let p=leads.find(x=>x.id===id);$("#detail").textContent="Researching…";try{let d=await call("/research",{prospect:p});p.research=d;save();await persistLead(p);$("#detail").innerHTML=`<p><b>${esc(d.summary)}</b></p><p>${(d.observed_signals||[]).map(esc).join("<br>")}</p><p>${(d.possible_quickcart_value||[]).map(esc).join("<br>")}</p><p>Verify: ${(d.questions_to_verify||[]).map(esc).join("; ")}</p>`}catch(e){$("#detail").textContent=e.message}};
+window.research=async id=>{let p=leads.find(x=>x.id===id);$("#detail").textContent="Researching…";try{let d=await call("/research",{prospect:p});p.research=d;save();await persistLead(p);$("#detail").innerHTML=`<p><b>${esc(d.summary)}</b></p><p>${(d.observed_signals||[]).map(esc).join("<br>")}</p><p>${(d.possible_product_value||d.possible_quickcart_value||[]).map(esc).join("<br>")}</p><p>Verify: ${(d.questions_to_verify||[]).map(esc).join("; ")}</p>`}catch(e){$("#detail").textContent=e.message}};
 window.draft=async id=>{let p=leads.find(x=>x.id===id);$("#detail").textContent="Preparing draft…";try{let d=await call("/draft",{prospect:p,channel:"email",tone:cfg.tone,sender_name:cfg.sender});p.drafts.push({...d,status:"pending"});save();await persistLead(p);$("#detail").innerHTML=`<p><b>${esc(d.subject)}</b></p><p>${esc(d.message)}</p><small>Saved for human review. Not sent.</small>`}catch(e){$("#detail").textContent=e.message}};
 window.editDraft=(id,i)=>{let p=leads.find(x=>x.id===id),d=p.drafts[i];$("#modal").innerHTML=`<div><h3>Review draft · ${esc(p.name)}</h3><input id="subj" value="${esc(d.subject)}"><textarea id="msg">${esc(d.message)}</textarea><button class="primary" onclick="saveDraft('${id}',${i})">Save edits</button><button onclick="approve('${id}',${i})">Mark approved</button></div>`;$("#modal").classList.remove("hide")};
 window.saveDraft=async(id,i)=>{let p=leads.find(x=>x.id===id),d=p.drafts[i];d.subject=$("#subj").value;d.message=$("#msg").value;save();await persistLead(p);save();$("#modal").classList.add("hide")};
@@ -60,27 +60,27 @@ $("#save").onclick=async()=>{settings();$("#testMsg").textContent="Settings save
 $("#test").onclick=async()=>{try{let d=await fetch($("#api").value.replace(/\/$/,"")+"/health").then(r=>r.json());await syncCloud();let c=await cloudRequest("/crm/status");$("#testMsg").textContent="Connected. Gemini: "+d.ai_configured+" · CRM database: "+c.database}catch(e){$("#testMsg").textContent="Could not connect to API."}};
 $("#export").onclick=()=>{let keys=["name","category","website","location","public_contact","fit","score","status"];let csv=[keys.join(","),...leads.map(p=>keys.map(k=>'"'+String(p[k]??"").replace(/"/g,'""')+'"').join(","))].join("\n");let a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="adenix-sdr-prospects.csv";a.click()};
 $("#filter").oninput=()=>{$("#prospectList").innerHTML=leads.filter(p=>JSON.stringify(p).toLowerCase().includes($("#filter").value.toLowerCase())).map(p=>row(p,true)).join("")};
-function init(){if(cfg.api)$("#api").value=cfg.api;$("#sender").value=cfg.sender||"QuickCart team";$("#tone").value=cfg.tone||"professional and concise";$("#admin").value=sessionStorage.getItem("adenix_admin")||"";render()}init();syncCloud();
+function init(){if(cfg.api)$("#api").value=cfg.api;$("#sender").value=cfg.sender||"Your company team";$("#tone").value=cfg.tone||"professional and concise";$("#admin").value=sessionStorage.getItem("adenix_admin")||"";render()}init();syncCloud();
 
 
 const findMatchesButton=$("#findMatches");
 if(findMatchesButton) findMatchesButton.onclick=async()=>{
-  const productUrl=$("#productUrl").value.trim();
+  const companyUrl=$("#productUrl").value.trim();
   const place=$("#targetPlace").value.trim();
-  if(!productUrl){$("#productSearchMsg").textContent="Paste the QuickCart product website URL first.";return;}
+  if(!companyUrl){$("#productSearchMsg").textContent="Paste the website for your company or product first.";return;}
   if(!place){$("#productSearchMsg").textContent="Enter a city or region where you want to find customers.";return;}
   findMatchesButton.disabled=true;
-  $("#productSearchMsg").textContent="Analysing QuickCart, finding local businesses and qualifying their fit…";
+  $("#productSearchMsg").textContent="Analysing your offering, finding local businesses and qualifying their fit…";
   $("#productSearchResults").innerHTML="";
   try{
-    const result=await cloudRequest("/discover-for-product","POST",{product_url:productUrl,place,limit:30});
+    const result=await cloudRequest("/discover-for-offering","POST",{company_url:companyUrl,place,limit:30});
     const profile=result.product_profile||{};
     const crm=await cloudRequest("/crm/prospects");
     leads=crm.results||[];
     localStorage.setItem(DB,JSON.stringify(leads));render();
     cloudBadge("● CLOUD CONNECTED",true);
     $("#productSearchMsg").textContent=result.notice||("Found "+result.count+" businesses. "+result.saved+" new prospects saved to CRM.");
-    const summary='<div class="card"><b>Product analysed: '+esc(profile.product_name||"Product")+'</b><p>'+esc(profile.product_summary||"")+'</p><p><b>Ideal customer types:</b> '+((profile.ideal_customer_categories||[]).map(esc).join(", ")||"Not identified")+'</p></div>';
+    const summary='<div class="card"><b>Offering analysed: '+esc(profile.product_name||"Product")+'</b><p>'+esc(profile.product_summary||"")+'</p><p><b>Ideal customer types:</b> '+((profile.ideal_customer_categories||[]).map(esc).join(", ")||"Not identified")+'</p></div>';
     const cards=(result.results||[]).map(p=>'<div class="card"><b>'+esc(p.name)+'</b><span class="fit">'+esc(p.fit||"unscored")+' · '+(p.score??0)+'/100</span><p>'+esc(p.category||"business")+' · '+esc(p.location||"Location unknown")+'</p><p>'+esc(p.reasons?.join("; ")||"No strong fit signals identified.")+'</p><p><b>Public contact:</b> '+esc(p.public_contact||"Not listed")+'<br><b>Website:</b> '+(p.website?'<a href="'+esc(p.website)+'" target="_blank" rel="noopener noreferrer">'+esc(p.website)+'</a>':"Not listed")+'</p><small>'+(p.saved?"Saved to CRM":"Not saved · low or uncertain fit")+'</small></div>').join("");
     $("#productSearchResults").innerHTML=summary+cards||"No matching businesses found.";
   }catch(e){$("#productSearchMsg").textContent=e.message;}
