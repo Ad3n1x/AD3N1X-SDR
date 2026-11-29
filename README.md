@@ -7,7 +7,9 @@ A free-first, human-approved sales development assistant for QuickCart.
 - `web/`: static dashboard.
 - Gemini is optional. Without a key, qualification and drafts use local rule-based fallbacks.
 - Prospect data is stored in the browser's localStorage. Export CSV backups.
-- **No email/WhatsApp sending endpoint exists.** All outreach must be reviewed and sent manually.
+- Brevo transactional email is supported through `POST /send-email`.
+- Email drafts remain draft-only until a human reviews and marks them approved; sending is a separate, one-recipient-at-a-time action.
+- No bulk sending, automated sequences, or WhatsApp sending.
 
 ## Local run
 API:
@@ -17,7 +19,7 @@ python -m venv .venv
 pip install -r requirements.txt
 uvicorn main:app --reload --port 8000
 ```
-Set `ADMIN_API_KEY`, `GEMINI_API_KEY` (optional), and `ALLOWED_ORIGINS` in the API environment.
+Set `ADMIN_API_KEY`, `GEMINI_API_KEY` (optional), `ALLOWED_ORIGINS`, `BREVO_API_KEY`, `BREVO_FROM_EMAIL`, and `BREVO_FROM_NAME` in the API environment. The sender email must be verified in Brevo.
 
 Open `web/index.html` in a browser. Set the API URL and admin key in Settings.
 
