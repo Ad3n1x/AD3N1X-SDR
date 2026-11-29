@@ -4,13 +4,13 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const save=()=>{localStorage.setItem(DB,JSON.stringify(leads));render()};
 function settings(){cfg={api:$("#api").value.trim(),sender:$("#sender").value.trim(),tone:$("#tone").value};localStorage.setItem(SK,JSON.stringify(cfg));sessionStorage.setItem("adenix_admin",$("#admin").value)}
 function key(){return $("#admin").value||sessionStorage.getItem("adenix_admin")||""}
-async function call(path,data){if(!$("#api").value.trim())throw Error("Set API URL in Settings.");let r=await fetch($("#api").value.replace(/\/$/,"")+path,{method:data?"POST":"GET",headers:{"Content-Type":"application/json","X-Admin-Key":key()},body:data?JSON.stringify(data):undefined});let j=await r.json();if(!r.ok)throw Error(j.detail||"API request failed");return j}
+function apiErrorMessage(payload,fallback="API request failed"){const detail=payload?.detail??payload?.message;if(Array.isArray(detail))return detail.map(x=>typeof x==="string"?x:(x?.msg||JSON.stringify(x))).join("; ");if(typeof detail==="string")return detail;if(detail&&typeof detail==="object")return detail.msg||detail.message||JSON.stringify(detail);return fallback;}\nasync function call(path,data){if(!$("#api").value.trim())throw Error("Set API URL in Settings.");let r=await fetch($("#api").value.replace(/\/$/,"")+path,{method:data?"POST":"GET",headers:{"Content-Type":"application/json","X-Admin-Key":key()},body:data?JSON.stringify(data):undefined});let j=await r.json().catch(()=>({}));if(!r.ok)throw Error(apiErrorMessage(j));return j}
 async function cloudRequest(path,method="GET",data=null){
   const base=$("#api").value.trim();
   if(!base)throw Error("Set the API URL in Settings.");
   const r=await fetch(base.replace(/\/$/,"")+path,{method,headers:{"Content-Type":"application/json","X-Admin-Key":key()},body:data?JSON.stringify(data):undefined});
   const j=await r.json().catch(()=>({}));
-  if(!r.ok)throw Error(j.detail||"Cloud CRM request failed");
+  if(!r.ok)throw Error(apiErrorMessage(j,"Cloud CRM request failed"));
   return j;
 }
 function cloudBadge(message,ok=false){const el=$("#cloudStatus");if(el){el.textContent=message;el.classList.toggle("online",ok);}}
@@ -74,7 +74,7 @@ if(findMatchesButton) findMatchesButton.onclick=async()=>{
   $("#productSearchMsg").textContent="Analysing your offering, searching online companies and local businesses, then qualifying the matches…";
   $("#productSearchResults").innerHTML="";
   try{
-    const result=await cloudRequest("/discover-for-offering","POST",{company_url:companyUrl,place,limit:30,radius_km:Number($("#radiusKm")?.value||10)});
+    const result=await cloudRequest("/discover-for-offering","POST",{company_url:companyUrl,place,limit:30,radius_km:radius});
     const profile=result.product_profile||{};
     const crm=await cloudRequest("/crm/prospects");
     leads=crm.results||[];
