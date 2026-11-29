@@ -294,16 +294,19 @@ async def inspect_company(data: CompanyURL, x_admin_key: Optional[str] = Header(
           "draft":{"subject":f"Question for {company}","message":f"Hello {company} team,\n\nI came across your website and wanted to ask whether your business sells physical products and handles customer enquiries or orders through WhatsApp. If so, QuickCart may be relevant to your workflow.\n\nWould a short overview be useful?\n\nRegards,\nQuickCart team",
           "personalization_basis":["Public website title and description only."],"claims_to_verify":["Confirm product sales and whether WhatsApp is a relevant channel."]}}
     name=str(result.get("name") or title or urlsplit(final_url).hostname or "Company")[:200]
-    contact=str(result.get("public_contact") or (emails[0] if emails else (phones[0] if phones else "")))[:254]
+    proposed_contact=str(result.get("public_contact") or "").strip()
+    contact=proposed_contact if proposed_contact in emails or proposed_contact in phones else (emails[0] if emails else (phones[0] if phones else ""))
     draft=result.get("draft") if isinstance(result.get("draft"),dict) else {}
     research_data=result.get("research") if isinstance(result.get("research"),dict) else {}
     now=datetime.now(timezone.utc).isoformat()
+    try: score=max(0,min(100,int(result.get("score") or 0)))
+    except (TypeError,ValueError): score=0
     doc={"id":str(uuid.uuid4()),"name":name,"category":str(result.get("category") or "company")[:120],
       "website":final_url,"location":str(result.get("location") or "")[:200],
       "description":str(result.get("description") or parser.description or visible[:500])[:3000],
       "public_contact":contact,"source_url":final_url,
       "fit":result.get("fit") if result.get("fit") in {"high","medium","low"} else "low",
-      "score":max(0,min(100,int(result.get("score") or 0))),"status":"new",
+      "score":score,"status":"new",
       "reasons":result.get("reasons") if isinstance(result.get("reasons"),list) else [],
       "unknowns":result.get("unknowns") if isinstance(result.get("unknowns"),list) else [],
       "research":research_data,
@@ -319,7 +322,7 @@ async def inspect_company(data: CompanyURL, x_admin_key: Optional[str] = Header(
         col.update_one({"id":existing["id"]},{"$set":{"description":doc["description"],
           "public_contact":doc["public_contact"] or existing.get("public_contact",""),"research":doc["research"],
           "fit":doc["fit"],"score":doc["score"],"reasons":doc["reasons"],"unknowns":doc["unknowns"],"updated_at":now},
-          "$push":{"activities":{"$each":doc["activities"]}}})
+          "$push":{"activities":{"$each":doc["activities"]},"drafts":{"$each":doc["drafts"]}}})
         saved=col.find_one({"id":existing["id"]},{"_id":0})
         return {"status":"inspected_existing","prospect":saved,"extracted":{"emails":emails,"phones":phones},"ai_mode":ai_mode}
     col.insert_one(doc)
