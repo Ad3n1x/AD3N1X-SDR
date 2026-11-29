@@ -33,6 +33,7 @@ class Prospect(BaseModel):
     description: Optional[str] = None
     public_contact: Optional[str] = None
     source_url: Optional[str] = None
+    offering: Optional[dict] = None
 
 class ProspectBody(BaseModel):
     prospect: Prospect
@@ -41,7 +42,8 @@ class DraftBody(BaseModel):
     prospect: Prospect
     channel: str = "email"
     tone: str = "professional and concise"
-    sender_name: str = "QuickCart team"
+    sender_name: str = "Sales team"
+    offering: Optional[dict] = None
 
 class EmailSendBody(BaseModel):
     recipient: str = Field(min_length=5, max_length=254)
@@ -156,7 +158,8 @@ async def discover(data: Discover, x_admin_key: Optional[str] = Header(None)):
 @app.post("/qualify")
 async def qualify(data: ProspectBody, x_admin_key: Optional[str] = Header(None)):
     auth(x_admin_key); p=data.prospect.model_dump()
-    prompt=f"""Qualify this business for QuickCart, a WhatsApp-first commerce platform for businesses selling products. Use only evidence supplied; do not invent facts. Score 0-100. Product retailers, merchants, distributors and consumer brands are stronger fits. Company size alone is not a positive signal. Return JSON with score, fit (high/medium/low), reasons (array), unknowns (array), next_step. Prospect: {json.dumps(p)}"""
+    offering=p.get("offering") or {}
+    prompt=f"""Qualify this prospect for the company or product offering described here. Use only supplied evidence; do not invent facts. Score 0-100 based on fit with the offerings evidenced target customers and capabilities. Company size alone is not a positive signal. OFFERING: {json.dumps(offering, ensure_ascii=False)} PROSPECT: {json.dumps(p, ensure_ascii=False)} Return JSON with score, fit (high/medium/low), reasons (array), unknowns (array), next_step."""
     result=await ask_gemini(prompt)
     if result: return {"mode":"gemini",**result}
     cat=(p.get("category") or "").lower(); desc=(p.get("description") or "").lower()
@@ -171,7 +174,8 @@ async def qualify(data: ProspectBody, x_admin_key: Optional[str] = Header(None))
 @app.post("/research")
 async def research(data: ProspectBody, x_admin_key: Optional[str] = Header(None)):
     auth(x_admin_key); p=data.prospect.model_dump()
-    result=await ask_gemini(f"""Prepare a concise prospect research brief for QuickCart. Use only supplied facts; label assumptions and never invent people, products, revenue or pain points. Return JSON with summary, observed_signals, possible_quickcart_value, questions_to_verify. Prospect: {json.dumps(p)}""")
+    offering=p.get("offering") or {}
+    result=await ask_gemini(f"""Prepare a concise prospect research brief explaining whether this business could benefit from the supplied company or product offering. Use only supplied facts; label assumptions and never invent people, products, revenue or pain points. OFFERING: {json.dumps(offering, ensure_ascii=False)} PROSPECT: {json.dumps(p, ensure_ascii=False)} Return JSON with summary, observed_signals, possible_product_value, questions_to_verify.""")
     if result: return {"mode":"gemini",**result}
     return {"mode":"basic","summary":f"{p['name']} is listed as {p.get('category') or 'a business'} in {p.get('location') or 'an unspecified location'}.",
       "observed_signals":[x for x in [p.get("website"),p.get("description"),p.get("public_contact")] if x],
@@ -181,7 +185,8 @@ async def research(data: ProspectBody, x_admin_key: Optional[str] = Header(None)
 @app.post("/draft")
 async def draft(data: DraftBody, x_admin_key: Optional[str] = Header(None)):
     auth(x_admin_key); p=data.prospect.model_dump()
-    prompt=f"""Write a short first-contact {data.channel} for QuickCart, a WhatsApp-first commerce tool. Personalize only from supplied facts. Do not invent a pain point, contact name, result, feature or relationship. Be respectful and low-pressure. Tone: {data.tone}. Sender: {data.sender_name}. Prospect: {json.dumps(p)}. Return JSON with subject, message, personalization_basis, claims_to_verify."""
+    offering=data.offering or p.get("offering") or {}
+    prompt=f"""Write a short first-contact {data.channel} on behalf of the company represented by this offering. Personalize only from supplied facts. Do not invent a pain point, contact name, result, feature or relationship. Be respectful and low-pressure. Tone: {data.tone}. Sender: {data.sender_name}. OFFERING: {json.dumps(offering, ensure_ascii=False)} PROSPECT: {json.dumps(p, ensure_ascii=False)} Return JSON with subject, message, personalization_basis, claims_to_verify."""
     result=await ask_gemini(prompt)
     if result: return {"mode":"gemini","status":"draft_only",**result}
     return {"mode":"template","status":"draft_only","subject":f"Question for {p['name']}",
@@ -350,6 +355,7 @@ class CRMProspectCreate(BaseModel):
     reasons: list = Field(default_factory=list)
     unknowns: list = Field(default_factory=list)
     research: Optional[dict] = None
+    offering: Optional[dict] = None
     drafts: list = Field(default_factory=list)
     notes: str = ""
     activities: list = Field(default_factory=list)
@@ -368,6 +374,7 @@ class CRMProspectUpdate(BaseModel):
     reasons: Optional[list] = None
     unknowns: Optional[list] = None
     research: Optional[dict] = None
+    offering: Optional[dict] = None
     drafts: Optional[list] = None
     notes: Optional[str] = None
 
@@ -506,15 +513,19 @@ def crm_add_activity(prospect_id: str, data: CRMActivity,
 
 # ========================= QUICKCART-LINK-DRIVEN PROSPECTING =========================
 class ProductProspectingRequest(BaseModel):
-    product_url: str = Field(min_length=8, max_length=2048)
+    company_url: Optional[str] = Field(default=None, min_length=8, max_length=2048)
+    product_url: Optional[str] = Field(default=None, min_length=8, max_length=2048)
     place: str = Field(min_length=2, max_length=120)
     limit: int = Field(default=20, ge=1, le=30)
 
-@app.post("/discover-for-product")
+@app.post("/discover-for-offering")
+@app.post("/discover-for-product", include_in_schema=False)
 async def discover_for_product(data: ProductProspectingRequest, x_admin_key: Optional[str] = Header(None)):
     auth(x_admin_key)
-    # The supplied URL is QuickCart's own product website, never a target prospect website.
-    product_url, product_html = await fetch_company_page(data.product_url)
+    company_url = data.company_url or data.product_url
+    if not company_url:
+        raise HTTPException(422, "Enter the website URL for the company or product you represent.")
+    product_url, product_html = await fetch_company_page(company_url)
     product_parser = CompanyPageParser()
     try: product_parser.feed(product_html)
     except Exception: pass
@@ -529,12 +540,12 @@ async def discover_for_product(data: ProductProspectingRequest, x_admin_key: Opt
     if not isinstance(product_profile, dict):
         combined = (product_title + " " + product_parser.description + " " + product_text).lower()
         product_profile = {
-            "product_name": product_title or "QuickCart",
+            "product_name": product_title or urlsplit(product_url).hostname or "Company offering",
             "product_summary": product_parser.description or product_text[:500] or "Product website inspected; details need review.",
             "evidenced_capabilities": ["Only capabilities explicitly visible on the supplied product website can be confirmed."],
-            "ideal_customer_categories": ["retail shops", "fashion stores", "cosmetics retailers", "electronics and accessories sellers", "grocery and food-product retailers", "furniture and home-goods sellers"],
-            "qualifying_signals": ["Sells physical products", "Has a public shop or product catalogue"],
-            "poor_fit_signals": ["Service-only businesses with no product sales"],
+            "ideal_customer_categories": ["Businesses whose needs match the offering described on the supplied website"],
+            "qualifying_signals": ["A verified need that aligns with an evidenced capability"],
+            "poor_fit_signals": ["Businesses whose needs do not match the supplied offering"],
             "value_proposition": "Potential relevance to businesses selling physical products; confirm the product's exact capabilities before making claims."
         }
     # Reuse public business discovery, then qualify those businesses against the actual product profile.
@@ -573,8 +584,8 @@ Return one result per listing, preserving its index. Scores must reflect evidenc
                         "unknowns": ["Product range and sales channels need verification.", "No decision-maker has been verified."],
                         "research": {"summary": "Basic category-based screening only; AI qualification was unavailable.",
                                      "observed_signals": [category, listing.get("website") or ""],
-                                     "possible_product_value": ["Potential relevance if this business sells physical products."],
-                                     "questions_to_verify": ["Does the business sell physical products?", "Would the supplied product solve a relevant workflow?"]},
+                                     "possible_product_value": ["Potential relevance depends on whether the business has a need that matches the supplied offering."],
+                                     "questions_to_verify": ["What are the business needs?", "Would the supplied offering address a verified need?"]},
                         "draft": None}
         try: score = max(0, min(100, int(analysis.get("score", 0))))
         except (TypeError, ValueError): score = 0
@@ -583,6 +594,7 @@ Return one result per listing, preserving its index. Scores must reflect evidenc
                 "reasons": analysis.get("reasons") if isinstance(analysis.get("reasons"), list) else [],
                 "unknowns": analysis.get("unknowns") if isinstance(analysis.get("unknowns"), list) else [],
                 "research": analysis.get("research") if isinstance(analysis.get("research"), dict) else {},
+                "offering": product_profile,
                 "saved": False}
         # Keep the full result list visible, but only persist plausible fits to avoid polluting CRM.
         if score >= 40:
@@ -611,7 +623,7 @@ Return one result per listing, preserving its index. Scores must reflect evidenc
                        "location": listing.get("location"), "description": listing.get("description"),
                        "public_contact": listing.get("public_contact"), "source_url": source_url,
                        "status": "new", "score": score, "fit": fit, "reasons": item["reasons"],
-                       "unknowns": item["unknowns"], "research": item["research"], "drafts": drafts,
+                       "unknowns": item["unknowns"], "research": item["research"], "offering": product_profile, "drafts": drafts,
                        "notes": "", "activities": [{"id": str(uuid.uuid4()), "kind": "product_match",
                        "note": f"Discovered and qualified against {product_profile.get('product_name', 'the supplied product')} from {product_url}.",
                        "created_at": now}], "created_at": now, "updated_at": now}
@@ -621,7 +633,7 @@ Return one result per listing, preserving its index. Scores must reflect evidenc
             item["saved"] = True
         results.append(item)
     results.sort(key=lambda x: x["score"], reverse=True)
-    return {"status": "completed", "product_url": product_url, "product_profile": product_profile,
+    return {"status": "completed", "company_url": product_url, "product_profile": product_profile,
             "place": data.place, "count": len(results), "saved": saved_count, "results": results,
             "ai_mode": ai_mode,
             "notice": "Prospects scoring 40 or above are saved to the cloud CRM. Public listing details may be incomplete. Verify fit and contact information before outreach. Drafts require manual approval; no messages were sent."}
