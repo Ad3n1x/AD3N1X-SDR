@@ -534,9 +534,13 @@ def _candidate_key(item):
             host = host[4:]
     except Exception:
         host = ""
+    name = str(item.get("name") or "").strip().casefold()
+    location = str(item.get("location") or "").strip().casefold()
+    if item.get("source_type") == "local":
+        return "local:" + name + "|" + location
     if host:
         return "domain:" + host
-    return "name:" + str(item.get("name") or "").strip().casefold() + "|" + str(item.get("location") or "").strip().casefold()
+    return "name:" + name + "|" + location
 
 
 def _merge_candidates(local_items, online_items):
@@ -716,7 +720,9 @@ async def discover_for_offering(data: OfferingProspectingRequest, x_admin_key: O
         if score >= 45:
             website = str(listing.get("website") or "").strip()
             source_url = str(listing.get("source_url") or "").strip()
-            query_parts = [{"website": website}] if website else []
+            query_parts = []
+            if listing.get("source_type") != "local" and website:
+                query_parts.append({"website": website})
             if source_url:
                 query_parts.append({"source_url": source_url})
             query_parts.append({"name": listing.get("name"), "location": listing.get("location") or ""})
