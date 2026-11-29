@@ -36,7 +36,7 @@ def _dedupe(items):
         website = _domain(item.get("website") or "")
         name = _clean(item.get("name"), 200).casefold()
         location = _clean(item.get("location"), 200).casefold()
-        key = "domain:" + website if website else "name:" + name + "|" + location
+        key = ("domain:" + website) if item.get("source_type") == "online" and website else "local:" + name + "|" + location
         if not name or key in seen:
             continue
         seen.add(key)
@@ -152,6 +152,10 @@ async def _search_overpass(lat, lon, radius_m, limit, client, category="all"):
             tags.get("addr:housenumber"), tags.get("addr:street"),
             tags.get("addr:suburb"), tags.get("addr:city")
         ) if x)
+        if not address:
+            point = element.get("center") or element
+            if point.get("lat") is not None and point.get("lon") is not None:
+                address = f"{point.get('lat')},{point.get('lon')}"
         records.append({
             "name": name, "category": _clean(category_value, 120),
             "website": _clean(website, 500) or None,
