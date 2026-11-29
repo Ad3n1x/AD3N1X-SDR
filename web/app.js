@@ -71,14 +71,11 @@ if(findMatchesButton) findMatchesButton.onclick=async()=>{
   const place=$("#targetPlace").value.trim();
   if(!companyUrl){$("#productSearchMsg").textContent="Paste the website for your company or product first.";return;}
   if(!place){$("#productSearchMsg").textContent="Enter a city or region where you want to find customers.";return;}
-  const radiusInput=$("#radiusKm");
-  const radius=Number(radiusInput?.value||10);
-  if(!Number.isInteger(radius)||radius<1||radius>50){$("#productSearchMsg").textContent="Local search radius must be between 1 and 50 km. Set it to 50 km or less and try again.";radiusInput?.focus();return;}
   findMatchesButton.disabled=true;
   $("#productSearchMsg").textContent="Analysing your offering, searching online companies and local businesses, then qualifying the matches…";
   $("#productSearchResults").innerHTML="";
   try{
-    const result=await cloudRequest("/discover-for-offering","POST",{company_url:companyUrl,place,limit:30,radius_km:radius});
+    const result=await cloudRequest("/discover-for-offering","POST",{company_url:companyUrl,place,limit:30});
     const profile=result.product_profile||{};
     const crm=await cloudRequest("/crm/prospects");
     leads=crm.results||[];
