@@ -561,6 +561,28 @@ def _merge_candidates(local_items, online_items):
     return list(merged.values())
 
 
+def _fallback_outreach_draft(prospect, offering):
+    """Create a conservative review-only draft from evidenced offering details."""
+    name = str(prospect.get("name") or "your team").strip()
+    offering_name = str(offering.get("offering_name") or offering.get("product_name") or "our offering").strip()
+    value = str(offering.get("value_proposition") or offering.get("offering_summary") or offering.get("product_summary") or "").strip()
+    intro = f"We provide {value}" if value else f"I would like to introduce {offering_name}"
+    return {
+        "subject": f"A question for {name}"[:180],
+        "message": (
+            f"Hello {name} team,\\n\\n"
+            f"I'm reaching out to introduce {offering_name}. {intro}.\\n\\n"
+            "I came across your public business information and wanted to check whether "
+            "this is relevant to your current priorities. If it is, I can share a short overview. "
+            "If it is not relevant, please let me know and I will not follow up.\\n\\n"
+            "Regards,\\n"
+            f"{offering_name} team"
+        ),
+        "personalization_basis": ["Public business name and the supplied company website's offering description."],
+        "claims_to_verify": ["Confirm the business has a need that matches the offering before sending."]
+    }
+
+
 def _fallback_qualification(candidate, profile):
     profile_values = []
     for key in ("ideal_customer_categories", "qualifying_signals", "evidenced_capabilities"):
@@ -702,7 +724,7 @@ async def discover_for_offering(data: OfferingProspectingRequest, x_admin_key: O
 
     ai_mode = "gemini" if ai_batches else "rules"
     col = crm_collection()
-    results, saved_count = [], 0
+    results, saved_count, drafts_prepared, drafts_skipped_no_email = [], 0, 0, 0
     now = datetime.now(timezone.utc).isoformat()
     for index, listing in enumerate(candidates):
         analysis = indexed.get(index) or _fallback_qualification(listing, profile)
@@ -731,7 +753,10 @@ async def discover_for_offering(data: OfferingProspectingRequest, x_admin_key: O
             public_contact = str(listing.get("public_contact") or "").strip()
             has_public_email = bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", public_contact))
             drafts = []
-            if draft and has_public_email and str(draft.get("message") or "").strip():
+            existing_drafts = existing.get("drafts", []) if existing else []
+            if has_public_email and not existing_drafts:
+                if not (draft and str(draft.get("message") or "").strip()):
+                    draft = _fallback_outreach_draft(listing, profile)
                 drafts.append({
                     "subject": str(draft.get("subject") or f"Question for {listing['name']}")[:180],
                     "message": str(draft.get("message"))[:12000],
@@ -739,6 +764,8 @@ async def discover_for_offering(data: OfferingProspectingRequest, x_admin_key: O
                     "claims_to_verify": draft.get("claims_to_verify", []),
                     "status": "pending", "created_at": now
                 })
+            elif not has_public_email and not existing_drafts:
+                drafts_skipped_no_email += 1
             activity = {
                 "id": str(uuid.uuid4()), "kind": "offering_match",
                 "note": f"Discovered through {', '.join(listing.get('discovery_sources', [])) or 'public sources'} and evaluated against {profile.get('offering_name') or 'the supplied offering'} from {offering_url}.",
@@ -757,6 +784,7 @@ async def discover_for_offering(data: OfferingProspectingRequest, x_admin_key: O
                 update = {"$set": changes, "$push": {"activities": activity}}
                 if drafts:
                     update["$push"]["drafts"] = {"$each": drafts}
+                    drafts_prepared += len(drafts)
                 col.update_one({"id": existing["id"]}, update)
                 item["crm_id"] = existing["id"]
             else:
@@ -775,6 +803,7 @@ async def discover_for_offering(data: OfferingProspectingRequest, x_admin_key: O
                 col.insert_one(doc)
                 item["crm_id"] = doc["id"]
                 saved_count += 1
+                drafts_prepared += len(drafts)
             item["saved"] = True
         results.append(item)
 
@@ -784,6 +813,7 @@ async def discover_for_offering(data: OfferingProspectingRequest, x_admin_key: O
         "offering_profile": profile, "product_profile": profile,
         "place": data.place, "count": len(results), "saved": saved_count,
         "results": results, "ai_mode": ai_mode,
+        "drafts_prepared": drafts_prepared, "drafts_skipped_no_email": drafts_skipped_no_email,
         "source_stats": {
             "local_count": len(local_items), "online_count": len(online_items),
             "local_provider": local_result.get("provider", "none"),
@@ -791,6 +821,6 @@ async def discover_for_offering(data: OfferingProspectingRequest, x_admin_key: O
             "online_configured": online_result.get("configured", False),
             "local_error": local_result.get("error"), "online_error": online_result.get("error")
         },
-        "notice": "Results combine local public business listings and online company discovery where configured. Prospects scoring 45 or above are saved to the cloud CRM. Verify evidence, fit and public contact details before outreach. Drafts require manual approval; no messages were sent."
+        "notice": "Results combine local public business listings and online company discovery where configured. Prospects scoring 45 or above are saved to the cloud CRM. Email drafts are automatically prepared when a public business email is available and placed in Draft Approvals for manual validation. Prospects without a public email remain saved without an email draft. Nothing is sent automatically."
     }
 
