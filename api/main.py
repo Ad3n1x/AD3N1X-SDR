@@ -17,7 +17,7 @@ MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
 ORIGINS = [x.strip() for x in os.getenv("ALLOWED_ORIGINS", "http://localhost:8000").split(",") if x.strip()]
 
 app = FastAPI(title="AD3N1X SDR API", version="1.0.0")
-app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET","POST","OPTIONS"], allow_headers=["Content-Type","X-Admin-Key"])
+app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET","POST","PATCH","DELETE","OPTIONS"], allow_headers=["Content-Type","X-Admin-Key"])
 
 class Discover(BaseModel):
     place: str = Field(min_length=2, max_length=120)
