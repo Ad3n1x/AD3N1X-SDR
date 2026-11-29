@@ -70,7 +70,7 @@ if(findMatchesButton) findMatchesButton.onclick=async()=>{
   if(!companyUrl){$("#productSearchMsg").textContent="Paste the website for your company or product first.";return;}
   if(!place){$("#productSearchMsg").textContent="Enter a city or region where you want to find customers.";return;}
   findMatchesButton.disabled=true;
-  $("#productSearchMsg").textContent="Analysing your offering, finding local businesses and qualifying their fit…";
+  $("#productSearchMsg").textContent="Analysing your offering, searching online companies and local businesses, then qualifying the matches…";
   $("#productSearchResults").innerHTML="";
   try{
     const result=await cloudRequest("/discover-for-offering","POST",{company_url:companyUrl,place,limit:30});
@@ -79,7 +79,7 @@ if(findMatchesButton) findMatchesButton.onclick=async()=>{
     leads=crm.results||[];
     localStorage.setItem(DB,JSON.stringify(leads));render();
     cloudBadge("● CLOUD CONNECTED",true);
-    $("#productSearchMsg").textContent=result.notice||("Found "+result.count+" businesses. "+result.saved+" new prospects saved to CRM.");
+    const stats=result.source_stats||{};\n    const sourceLine="Local: "+(stats.local_count??0)+" via "+(stats.local_provider||"unavailable")+" · Online: "+(stats.online_count??0)+" via "+(stats.online_provider||"not configured");\n    $("#productSearchMsg").textContent=(result.notice||("Found "+result.count+" prospects. "+result.saved+" new prospects saved to CRM."))+" "+sourceLine;
     const summary='<div class="card"><b>Offering analysed: '+esc(profile.product_name||"Product")+'</b><p>'+esc(profile.product_summary||"")+'</p><p><b>Ideal customer types:</b> '+((profile.ideal_customer_categories||[]).map(esc).join(", ")||"Not identified")+'</p></div>';
     const cards=(result.results||[]).map(p=>'<div class="card"><b>'+esc(p.name)+'</b><span class="fit">'+esc(p.fit||"unscored")+' · '+(p.score??0)+'/100</span><p>'+esc(p.category||"business")+' · '+esc(p.location||"Location unknown")+'</p><p>'+esc(p.reasons?.join("; ")||"No strong fit signals identified.")+'</p><p><b>Public contact:</b> '+esc(p.public_contact||"Not listed")+'<br><b>Website:</b> '+(p.website?'<a href="'+esc(p.website)+'" target="_blank" rel="noopener noreferrer">'+esc(p.website)+'</a>':"Not listed")+'</p><small>'+(p.saved?"Saved to CRM":"Not saved · low or uncertain fit")+'</small></div>').join("");
     $("#productSearchResults").innerHTML=summary+cards||"No matching businesses found.";
