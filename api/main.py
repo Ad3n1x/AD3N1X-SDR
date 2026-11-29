@@ -1,4 +1,5 @@
-import os, json
+import os, json, uuid
+from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import quote
 import httpx
@@ -6,6 +7,8 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
+from pymongo import MongoClient, ASCENDING, DESCENDING
+from pymongo.errors import PyMongoError
 
 load_dotenv()
 ADMIN_KEY = os.getenv("ADMIN_API_KEY", "")
@@ -183,3 +186,178 @@ async def draft(data: DraftBody, x_admin_key: Optional[str] = Header(None)):
     return {"mode":"template","status":"draft_only","subject":f"Question for {p['name']}",
       "message":f"Hello {p['name']} team,\n\nI came across your business listing. If you sell products and manage customer enquiries or orders through WhatsApp, QuickCart may be relevant. It is designed to help businesses organize WhatsApp-first commerce.\n\nWould it be useful if I shared a short overview for you to assess?\n\nRegards,\n{data.sender_name}\n\nIf this is not relevant, please disregard this message.",
       "personalization_basis":["Business name and supplied listing only."],"claims_to_verify":["Confirm that the business sells products and WhatsApp is a relevant channel."]}
+
+
+# ========================= CLOUD CRM =========================
+MONGODB_URI = os.getenv("MONGODB_URI", "").strip()
+MONGODB_DATABASE = os.getenv("MONGODB_DATABASE", "ad3n1x_sdr").strip()
+_mongo_client = None
+_crm_indexes_ready = False
+
+class CRMProspectCreate(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()), min_length=8, max_length=80)
+    name: str = Field(min_length=1, max_length=200)
+    category: Optional[str] = None
+    website: Optional[str] = None
+    location: Optional[str] = None
+    description: Optional[str] = None
+    public_contact: Optional[str] = None
+    source_url: Optional[str] = None
+    fit: Optional[str] = None
+    score: Optional[int] = Field(default=None, ge=0, le=100)
+    status: str = "new"
+    reasons: list = Field(default_factory=list)
+    unknowns: list = Field(default_factory=list)
+    research: Optional[dict] = None
+    drafts: list = Field(default_factory=list)
+    notes: str = ""
+    activities: list = Field(default_factory=list)
+
+class CRMProspectUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    category: Optional[str] = None
+    website: Optional[str] = None
+    location: Optional[str] = None
+    description: Optional[str] = None
+    public_contact: Optional[str] = None
+    source_url: Optional[str] = None
+    fit: Optional[str] = None
+    score: Optional[int] = Field(default=None, ge=0, le=100)
+    status: Optional[str] = None
+    reasons: Optional[list] = None
+    unknowns: Optional[list] = None
+    research: Optional[dict] = None
+    drafts: Optional[list] = None
+    notes: Optional[str] = None
+
+class CRMActivity(BaseModel):
+    kind: str = Field(default="note", min_length=1, max_length=40)
+    note: str = Field(min_length=1, max_length=3000)
+
+def crm_collection():
+    global _mongo_client, _crm_indexes_ready
+    if not MONGODB_URI:
+        raise HTTPException(503, "Cloud CRM database is not configured. Add MONGODB_URI to the Render environment.")
+    try:
+        if _mongo_client is None:
+            _mongo_client = MongoClient(
+                MONGODB_URI,
+                serverSelectionTimeoutMS=6000,
+                connectTimeoutMS=6000,
+                appname="AD3N1X-SDR"
+            )
+        collection = _mongo_client[MONGODB_DATABASE]["prospects"]
+        if not _crm_indexes_ready:
+            collection.create_index([("id", ASCENDING)], unique=True)
+            collection.create_index([("status", ASCENDING), ("updated_at", DESCENDING)])
+            collection.create_index([("name", ASCENDING)])
+            _crm_indexes_ready = True
+        return collection
+    except PyMongoError:
+        raise HTTPException(503, "Could not connect to the CRM database. Check the Atlas connection and network access.")
+
+def crm_doc(doc):
+    doc.pop("_id", None)
+    return doc
+
+@app.get("/crm/status")
+def crm_status(x_admin_key: Optional[str] = Header(None)):
+    auth(x_admin_key)
+    try:
+        crm_collection().database.client.admin.command("ping")
+        return {"configured": True, "connected": True, "database": MONGODB_DATABASE}
+    except HTTPException:
+        raise
+    except PyMongoError:
+        raise HTTPException(503, "CRM database connection failed.")
+
+@app.get("/crm/summary")
+def crm_summary(x_admin_key: Optional[str] = Header(None)):
+    auth(x_admin_key)
+    col = crm_collection()
+    total = col.count_documents({})
+    by_status = {row["_id"]: row["count"] for row in col.aggregate([
+        {"$group": {"_id": "$status", "count": {"$sum": 1}}}
+    ])}
+    high_fit = col.count_documents({"fit": "high"})
+    return {"total": total, "high_fit": high_fit, "by_status": by_status}
+
+@app.get("/crm/prospects")
+def crm_list_prospects(q: str = "", status: str = "", limit: int = 250,
+                       x_admin_key: Optional[str] = Header(None)):
+    auth(x_admin_key)
+    limit = max(1, min(limit, 500))
+    query = {}
+    if status:
+        query["status"] = status
+    if q.strip():
+        import re
+        pattern = re.compile(re.escape(q.strip()), re.IGNORECASE)
+        query["$or"] = [{"name": pattern}, {"category": pattern}, {"location": pattern},
+                        {"public_contact": pattern}, {"website": pattern}]
+    docs = list(crm_collection().find(query, {"_id": 0}).sort("updated_at", DESCENDING).limit(limit))
+    return {"count": len(docs), "results": docs}
+
+@app.post("/crm/prospects")
+def crm_create_prospect(data: CRMProspectCreate, x_admin_key: Optional[str] = Header(None)):
+    auth(x_admin_key)
+    allowed = {"new", "reviewed", "contacted", "replied", "qualified", "closed", "do_not_contact"}
+    if data.status not in allowed:
+        raise HTTPException(422, "Invalid pipeline status.")
+    now = datetime.now(timezone.utc).isoformat()
+    doc = data.model_dump()
+    doc["created_at"] = now
+    doc["updated_at"] = now
+    try:
+        crm_collection().insert_one(doc)
+    except PyMongoError as exc:
+        if exc.__class__.__name__ == "DuplicateKeyError":
+            raise HTTPException(409, "A prospect with this ID already exists.")
+        raise HTTPException(503, "Could not save this prospect.")
+    return {"status": "created", "prospect": doc}
+
+@app.patch("/crm/prospects/{prospect_id}")
+def crm_update_prospect(prospect_id: str, data: CRMProspectUpdate,
+                        x_admin_key: Optional[str] = Header(None)):
+    auth(x_admin_key)
+    changes = data.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(400, "No changes supplied.")
+    if "status" in changes and changes["status"] not in {
+        "new", "reviewed", "contacted", "replied", "qualified", "closed", "do_not_contact"
+    }:
+        raise HTTPException(422, "Invalid pipeline status.")
+    changes["updated_at"] = datetime.now(timezone.utc).isoformat()
+    result = crm_collection().find_one_and_update(
+        {"id": prospect_id}, {"$set": changes}, return_document=True,
+        projection={"_id": 0}
+    )
+    if not result:
+        raise HTTPException(404, "Prospect not found.")
+    return {"status": "updated", "prospect": result}
+
+@app.delete("/crm/prospects/{prospect_id}")
+def crm_delete_prospect(prospect_id: str, x_admin_key: Optional[str] = Header(None)):
+    auth(x_admin_key)
+    result = crm_collection().delete_one({"id": prospect_id})
+    if not result.deleted_count:
+        raise HTTPException(404, "Prospect not found.")
+    return {"status": "deleted", "id": prospect_id}
+
+@app.post("/crm/prospects/{prospect_id}/activities")
+def crm_add_activity(prospect_id: str, data: CRMActivity,
+                     x_admin_key: Optional[str] = Header(None)):
+    auth(x_admin_key)
+    activity = {
+        "id": str(uuid.uuid4()), "kind": data.kind, "note": data.note,
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    result = crm_collection().find_one_and_update(
+        {"id": prospect_id},
+        {"$push": {"activities": {"$each": [activity], "$slice": -100}},
+         "$set": {"updated_at": activity["created_at"]}},
+        return_document=True, projection={"_id": 0}
+    )
+    if not result:
+        raise HTTPException(404, "Prospect not found.")
+    return {"status": "added", "activity": activity, "prospect": result}
