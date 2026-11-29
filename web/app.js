@@ -57,8 +57,9 @@ window.approve=async(id,i)=>{const p=leads.find(x=>x.id===id);p.drafts[i].status
 window.dismiss=async(id,i)=>{const p=leads.find(x=>x.id===id);p.drafts[i].status="dismissed";save();await persistLead(p);save()};
 window.sendApproved=async(id,i)=>{let p=leads.find(x=>x.id===id),d=p?.drafts?.[i];if(!p||!d||d.status!=="approved")return;if(!confirm("Send this one approved email to "+(p.public_contact||"the listed public contact")+"?"))return;try{let result=await call("/send-email",{recipient:p.public_contact,subject:d.subject||"QuickCart",message:d.message,approved:true});d.status="sent";d.sentAt=new Date().toISOString();d.messageId=result.messageId;p.status="contacted";save();await persistLead(p);save();alert("Brevo accepted the email for delivery.")}catch(e){alert(e.message)}};
 $("#save").onclick=async()=>{settings();$("#testMsg").textContent="Settings saved. Connecting cloud CRM…";await syncCloud();};
-$("#test").onclick=async()=>{try{let d=await fetch($("#api").value.replace(/\/$/,"")+"/health").then(r=>r.json());await syncCloud();let c=await cloudRequest("/crm/status");$("#testMsg").textContent="Connected. Gemini: "+d.ai_configured+" · CRM database: "+c.database}catch(e){$("#testMsg").textContent="Could not connect to API."}};
-$("#export").onclick=()=>{let keys=["name","category","website","location","public_contact","fit","score","status"];let csv=[keys.join(","),...leads.map(p=>keys.map(k=>'"'+String(p[k]??"").replace(/"/g,'""')+'"').join(","))].join("\n");let a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="adenix-sdr-prospects.csv";a.click()};
+$("#test").onclick=async()=>{try{let d=await fetch($("#api").value.replace(/\/$/,"")+"/health").then(r=>r.json());await syncCloud();let c=await cloudRequest("/crm/status");let s=await cloudRequest("/discovery/status");$("#testMsg").textContent="Connected. Gemini: "+d.ai_configured+" · CRM: "+c.database+" · Online Exa: "+(s.online.configured?"ready":"key missing")+" · Local: "+(s.local.geoapify_configured?"Geoapify + Overpass fallback":"Overpass fallback")}catch(e){$("#testMsg").textContent="Could not connect to API."}};
+$("#export").onclick=()=>{let keys=["name","category","website","location","public_contact","fit","score","status"];let csv=[keys.join(","),...leads.map(p=>keys.map(k=>'"'+String(p[k]??"").replace(/"/g,'""')+'"').join(","))].join("
+");let a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="adenix-sdr-prospects.csv";a.click()};
 $("#filter").oninput=()=>{$("#prospectList").innerHTML=leads.filter(p=>JSON.stringify(p).toLowerCase().includes($("#filter").value.toLowerCase())).map(p=>row(p,true)).join("")};
 function init(){if(cfg.api)$("#api").value=cfg.api;$("#sender").value=cfg.sender||"Your company team";$("#tone").value=cfg.tone||"professional and concise";$("#admin").value=sessionStorage.getItem("adenix_admin")||"";render()}init();syncCloud();
 
@@ -73,13 +74,15 @@ if(findMatchesButton) findMatchesButton.onclick=async()=>{
   $("#productSearchMsg").textContent="Analysing your offering, searching online companies and local businesses, then qualifying the matches…";
   $("#productSearchResults").innerHTML="";
   try{
-    const result=await cloudRequest("/discover-for-offering","POST",{company_url:companyUrl,place,limit:30});
+    const result=await cloudRequest("/discover-for-offering","POST",{company_url:companyUrl,place,limit:30,radius_km:Number($("#radiusKm")?.value||10)});
     const profile=result.product_profile||{};
     const crm=await cloudRequest("/crm/prospects");
     leads=crm.results||[];
     localStorage.setItem(DB,JSON.stringify(leads));render();
     cloudBadge("● CLOUD CONNECTED",true);
-    const stats=result.source_stats||{};\n    const sourceLine="Local: "+(stats.local_count??0)+" via "+(stats.local_provider||"unavailable")+" · Online: "+(stats.online_count??0)+" via "+(stats.online_provider||"not configured");\n    $("#productSearchMsg").textContent=(result.notice||("Found "+result.count+" prospects. "+result.saved+" new prospects saved to CRM."))+" "+sourceLine;
+    const stats=result.source_stats||{};
+    const sourceLine="Local: "+(stats.local_count??0)+" via "+(stats.local_provider||"unavailable")+" · Online: "+(stats.online_count??0)+" via "+(stats.online_provider||"not configured");
+    $("#productSearchMsg").textContent=(result.notice||("Found "+result.count+" prospects. "+result.saved+" new prospects saved to CRM."))+" "+sourceLine;
     const summary='<div class="card"><b>Offering analysed: '+esc(profile.product_name||"Product")+'</b><p>'+esc(profile.product_summary||"")+'</p><p><b>Ideal customer types:</b> '+((profile.ideal_customer_categories||[]).map(esc).join(", ")||"Not identified")+'</p></div>';
     const cards=(result.results||[]).map(p=>'<div class="card"><b>'+esc(p.name)+'</b><span class="fit">'+esc(p.fit||"unscored")+' · '+(p.score??0)+'/100</span><p>'+esc(p.category||"business")+' · '+esc(p.location||"Location unknown")+'</p><small>Source: '+esc((p.discovery_sources||[]).join(", ")||p.source_type||"public web")+'</small><p>'+esc(p.reasons?.join("; ")||"No strong fit signals identified.")+'</p><p><b>Public contact:</b> '+esc(p.public_contact||"Not listed")+'<br><b>Website:</b> '+(p.website?'<a href="'+esc(p.website)+'" target="_blank" rel="noopener noreferrer">'+esc(p.website)+'</a>':"Not listed")+'</p><small>'+(p.saved?"Saved to CRM":"Not saved · low or uncertain fit")+'</small></div>').join("");
     $("#productSearchResults").innerHTML=summary+cards||"No matching businesses found.";
