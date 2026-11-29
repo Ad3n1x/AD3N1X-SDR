@@ -39,6 +39,16 @@ class DraftBody(BaseModel):
     tone: str = "professional and concise"
     sender_name: str = "QuickCart team"
 
+class EmailSendBody(BaseModel):
+    recipient: str = Field(min_length=5, max_length=254)
+    subject: str = Field(min_length=3, max_length=180)
+    message: str = Field(min_length=10, max_length=12000)
+    approved: bool = False
+
+def escape_html(value):
+    return (str(value).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;").replace("'", "&#39;"))
+
 def auth(key):
     if not ADMIN_KEY:
         raise HTTPException(503, "API setup incomplete: ADMIN_API_KEY is missing.")
@@ -66,6 +76,42 @@ async def ask_gemini(prompt):
             return json.loads(raw)
     except Exception:
         return None
+
+
+@app.post("/send-email")
+async def send_email(data: EmailSendBody, x_admin_key: Optional[str] = Header(None)):
+    auth(x_admin_key)
+    if not data.approved:
+        raise HTTPException(400, "Review and approve this individual draft before sending.")
+    recipient = data.recipient.strip()
+    if not __import__("re").fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", recipient):
+        raise HTTPException(400, "The prospect does not have a valid public email address.")
+    brevo_key = os.getenv("BREVO_API_KEY", "").strip()
+    from_email = os.getenv("BREVO_FROM_EMAIL", "").strip()
+    from_name = os.getenv("BREVO_FROM_NAME", "AD3N1X SDR").strip()
+    if not brevo_key or not from_email:
+        raise HTTPException(503, "Brevo is not configured. Add BREVO_API_KEY and BREVO_FROM_EMAIL to the Render environment.")
+    html = "<!doctype html><html><body style='font-family:Arial,sans-serif;line-height:1.6;color:#17231d'>" + "<p>" + escape_html(data.message).replace("\\n", "</p><p>") + "</p></body></html>"
+    payload = {"sender":{"name":from_name,"email":from_email},"to":[{"email":recipient}],
+               "subject":data.subject.strip(),"textContent":data.message,"htmlContent":html}
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.post("https://api.brevo.com/v3/smtp/email",
+                headers={"accept":"application/json","api-key":brevo_key,"content-type":"application/json"},
+                json=payload)
+        result = response.json() if response.content else {}
+        if not response.is_success:
+            raise HTTPException(response.status_code if response.status_code < 500 else 502,
+                                result.get("message") or "Brevo rejected the email.")
+        if not result.get("messageId"):
+            raise HTTPException(502, "Brevo did not confirm acceptance of the email.")
+        return {"status":"accepted_by_brevo","messageId":result["messageId"],"recipient":recipient}
+    except HTTPException:
+        raise
+    except httpx.TimeoutException:
+        raise HTTPException(504, "Brevo email request timed out.")
+    except httpx.HTTPError:
+        raise HTTPException(502, "Could not reach Brevo email service.")
 
 @app.post("/discover")
 async def discover(data: Discover, x_admin_key: Optional[str] = Header(None)):
