@@ -570,12 +570,12 @@ def _fallback_outreach_draft(prospect, offering):
     return {
         "subject": f"A question for {name}"[:180],
         "message": (
-            f"Hello {name} team,\\n\\n"
-            f"I'm reaching out to introduce {offering_name}. {intro}.\\n\\n"
+            f"Hello {name} team,\n\n"
+            f"I'm reaching out to introduce {offering_name}. {intro}.\n\n"
             "I came across your public business information and wanted to check whether "
             "this is relevant to your current priorities. If it is, I can share a short overview. "
-            "If it is not relevant, please let me know and I will not follow up.\\n\\n"
-            "Regards,\\n"
+            "If it is not relevant, please let me know and I will not follow up.\n\n"
+            "Regards,\n"
             f"{offering_name} team"
         ),
         "personalization_basis": ["Public business name and the supplied company website's offering description."],
