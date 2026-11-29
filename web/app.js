@@ -62,23 +62,27 @@ $("#export").onclick=()=>{let keys=["name","category","website","location","publ
 $("#filter").oninput=()=>{$("#prospectList").innerHTML=leads.filter(p=>JSON.stringify(p).toLowerCase().includes($("#filter").value.toLowerCase())).map(p=>row(p,true)).join("")};
 function init(){if(cfg.api)$("#api").value=cfg.api;$("#sender").value=cfg.sender||"QuickCart team";$("#tone").value=cfg.tone||"professional and concise";$("#admin").value=sessionStorage.getItem("adenix_admin")||"";render()}init();syncCloud();
 
-const inspectButton=$("#inspectCompany");
-if(inspectButton) inspectButton.onclick=async()=>{
-  const url=$("#companyUrl").value.trim();
-  if(!url){$("#companyInspectMsg").textContent="Enter a company website URL.";return;}
-  inspectButton.disabled=true;
-  $("#companyInspectMsg").textContent="Inspecting website, extracting public details, qualifying fit and preparing a draft…";
-  $("#companyInspectResult").innerHTML="";
+
+const findMatchesButton=$("#findMatches");
+if(findMatchesButton) findMatchesButton.onclick=async()=>{
+  const productUrl=$("#productUrl").value.trim();
+  const place=$("#targetPlace").value.trim();
+  if(!productUrl){$("#productSearchMsg").textContent="Paste the QuickCart product website URL first.";return;}
+  if(!place){$("#productSearchMsg").textContent="Enter a city or region where you want to find customers.";return;}
+  findMatchesButton.disabled=true;
+  $("#productSearchMsg").textContent="Analysing QuickCart, finding local businesses and qualifying their fit…";
+  $("#productSearchResults").innerHTML="";
   try{
-    const result=await cloudRequest("/inspect-company","POST",{url});
-    const p=result.prospect;
-    const existing=leads.findIndex(x=>x.id===p.id);
-    if(existing>=0)leads[existing]=p;else leads.unshift(p);
+    const result=await cloudRequest("/discover-for-product","POST",{product_url:productUrl,place,limit:30});
+    const profile=result.product_profile||{};
+    const crm=await cloudRequest("/crm/prospects");
+    leads=crm.results||[];
     localStorage.setItem(DB,JSON.stringify(leads));render();
     cloudBadge("● CLOUD CONNECTED",true);
-    const emails=result.extracted?.emails||[], phones=result.extracted?.phones||[];
-    $("#companyInspectMsg").textContent=result.status==="inspected_existing"?"Website re-inspected. Existing CRM record updated.":"Website inspected and saved to your cloud CRM.";
-    $("#companyInspectResult").innerHTML='<div class="card"><b>'+esc(p.name)+'</b><span class="fit">'+esc(p.fit||"unscored")+' · '+(p.score??0)+'/100</span><p>'+esc(p.description||"No description extracted.")+'</p><p><b>Public emails:</b> '+(emails.length?emails.map(esc).join(", "):"None found")+'<br><b>Public phones:</b> '+(phones.length?phones.map(esc).join(", "):"None found")+'</p><p><b>Research:</b> '+esc(p.research?.summary||"Not available")+'</p><p><b>Unknowns:</b> '+((p.unknowns||[]).map(esc).join("; ")||"None recorded")+'</p><p><b>Outreach:</b> '+((p.drafts||[]).some(d=>d.status==="pending")?"Draft prepared and waiting for your review.":"No draft was generated.")+'</p><button onclick="manage(\''+p.id+'\')">Open CRM record</button></div>';
-  }catch(e){$("#companyInspectMsg").textContent=e.message;}
-  finally{inspectButton.disabled=false;}
+    $("#productSearchMsg").textContent=result.notice||("Found "+result.count+" businesses. "+result.saved+" new prospects saved to CRM.");
+    const summary='<div class="card"><b>Product analysed: '+esc(profile.product_name||"Product")+'</b><p>'+esc(profile.product_summary||"")+'</p><p><b>Ideal customer types:</b> '+((profile.ideal_customer_categories||[]).map(esc).join(", ")||"Not identified")+'</p></div>';
+    const cards=(result.results||[]).map(p=>'<div class="card"><b>'+esc(p.name)+'</b><span class="fit">'+esc(p.fit||"unscored")+' · '+(p.score??0)+'/100</span><p>'+esc(p.category||"business")+' · '+esc(p.location||"Location unknown")+'</p><p>'+esc(p.reasons?.join("; ")||"No strong fit signals identified.")+'</p><p><b>Public contact:</b> '+esc(p.public_contact||"Not listed")+'<br><b>Website:</b> '+(p.website?'<a href="'+esc(p.website)+'" target="_blank" rel="noopener noreferrer">'+esc(p.website)+'</a>':"Not listed")+'</p><small>'+(p.saved?"Saved to CRM":"Not saved · low or uncertain fit")+'</small></div>').join("");
+    $("#productSearchResults").innerHTML=summary+cards||"No matching businesses found.";
+  }catch(e){$("#productSearchMsg").textContent=e.message;}
+  finally{findMatchesButton.disabled=false;}
 };
