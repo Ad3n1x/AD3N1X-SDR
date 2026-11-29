@@ -10,9 +10,9 @@ from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 from pymongo import MongoClient, ASCENDING, DESCENDING
 from pymongo.errors import PyMongoError
-from discovery import discover_local_businesses, discover_online_companies
-
 load_dotenv()
+
+from discovery import discover_local_businesses, discover_online_companies
 ADMIN_KEY = os.getenv("ADMIN_API_KEY", "")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
 MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
