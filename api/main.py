@@ -702,7 +702,11 @@ async def discover_for_offering(data: OfferingProspectingRequest, x_admin_key: O
                 "local_count": len(local_items), "online_count": len(online_items),
                 "local_provider": local_result.get("provider", "none"),
                 "online_provider": online_result.get("provider", "none"),
-                "online_configured": online_result.get("configured", False)
+                "online_configured": online_result.get("configured", False),
+                "online_query_count": online_result.get("query_count", 0),
+                "online_raw_results": online_result.get("raw_results", 0),
+                "online_unique_results": online_result.get("unique_count", 0),
+                "discovery_lanes": online_result.get("lane_counts", {})
             },
             "notice": "No candidates were returned from market-wide discovery. " + (" ".join(errors) if errors else "Check EXA_API_KEY and the discovery provider configuration.")
         }
@@ -824,6 +828,6 @@ async def discover_for_offering(data: OfferingProspectingRequest, x_admin_key: O
             "discovery_lanes": online_result.get("lane_counts", {}),
             "local_error": local_result.get("error"), "online_error": online_result.get("error")
         },
-        "notice": "Results combine local public business listings and online company discovery where configured. Prospects scoring 45 or above are saved to the cloud CRM. Email drafts are automatically prepared when a public business email is available and placed in Draft Approvals for manual validation. Prospects without a public email remain saved without an email draft. Nothing is sent automatically."
+        "notice": "Market-wide discovery runs independent industry, capability, and demand-signal searches, consolidates duplicate companies, and ranks the strongest matches. Prospects scoring 45 or above are saved to the cloud CRM. Email drafts are prepared only when a public business email is available and remain in Draft Approvals for manual validation. Nothing is sent automatically."
     }
 
