@@ -520,9 +520,8 @@ def crm_add_activity(prospect_id: str, data: CRMActivity,
 class OfferingProspectingRequest(BaseModel):
     company_url: Optional[str] = Field(default=None, min_length=8, max_length=2048)
     product_url: Optional[str] = Field(default=None, min_length=8, max_length=2048)
-    place: str = Field(min_length=2, max_length=120)
+    place: str = "global market"  # backward compatibility only; not a geographic filter
     limit: int = Field(default=20, ge=1, le=30)
-    radius_km: int = Field(default=10, ge=1, le=50)
     include_online: bool = True
 
 
@@ -641,20 +640,20 @@ async def discover_for_offering(data: OfferingProspectingRequest, x_admin_key: O
     profile["offering_url"] = offering_url
     profile["analysis_mode"] = profile_mode
 
-    local_task = discover_local_businesses(data.place, limit=data.limit, radius_km=data.radius_km, category="all")
-    online_task = discover_online_companies(profile, data.place, limit=data.limit, exclude_url=offering_url) if data.include_online else None
-    local_result, online_result = await asyncio.gather(
-        local_task,
-        online_task if online_task else asyncio.sleep(0, result={"results": [], "provider": "disabled", "configured": False}),
-        return_exceptions=True
-    )
-    if isinstance(local_result, Exception):
-        local_result = {"results": [], "provider": "none", "error": local_result.__class__.__name__}
-    if isinstance(online_result, Exception):
-        online_result = {"results": [], "provider": "exa", "error": online_result.__class__.__name__}
-    local_items = local_result.get("results", []) if isinstance(local_result, dict) else []
+    # Market-wide prospecting: do not invoke radius-based Geoapify/Overpass discovery.
+    local_result = {"results": [], "provider": "disabled", "count": 0}
+    if data.include_online:
+        try:
+            online_result = await discover_online_companies(
+                profile, "global market", limit=data.limit, exclude_url=offering_url
+            )
+        except Exception as exc:
+            online_result = {"results": [], "provider": "exa", "error": exc.__class__.__name__}
+    else:
+        online_result = {"results": [], "provider": "disabled", "configured": False}
+    local_items = []
     online_items = online_result.get("results", []) if isinstance(online_result, dict) else []
-    candidates = _merge_candidates(local_items, online_items)[:min(50, data.limit * 2)]
+    candidates = _merge_candidates([], online_items)[:min(50, data.limit * 2)]
 
     async def enrich_candidate(candidate):
         website = str(candidate.get("website") or "").strip()
