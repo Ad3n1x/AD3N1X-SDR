@@ -697,14 +697,14 @@ async def discover_for_offering(data: OfferingProspectingRequest, x_admin_key: O
         return {
             "status": "no_candidates", "company_url": offering_url,
             "offering_profile": profile, "product_profile": profile,
-            "place": data.place, "count": 0, "saved": 0, "results": [],
+            "place": "global market", "count": 0, "saved": 0, "results": [],
             "source_stats": {
                 "local_count": len(local_items), "online_count": len(online_items),
                 "local_provider": local_result.get("provider", "none"),
                 "online_provider": online_result.get("provider", "none"),
                 "online_configured": online_result.get("configured", False)
             },
-            "notice": "No candidates were returned. " + (" ".join(errors) if errors else "Configure discovery providers or try a broader location.")
+            "notice": "No candidates were returned from market-wide discovery. " + (" ".join(errors) if errors else "Check EXA_API_KEY and the discovery provider configuration.")
         }
 
     indexed = {}
@@ -810,7 +810,7 @@ async def discover_for_offering(data: OfferingProspectingRequest, x_admin_key: O
     return {
         "status": "completed", "company_url": offering_url,
         "offering_profile": profile, "product_profile": profile,
-        "place": data.place, "count": len(results), "saved": saved_count,
+        "place": "global market", "count": len(results), "saved": saved_count,
         "results": results, "ai_mode": ai_mode,
         "drafts_prepared": drafts_prepared, "drafts_skipped_no_email": drafts_skipped_no_email,
         "source_stats": {
@@ -818,6 +818,10 @@ async def discover_for_offering(data: OfferingProspectingRequest, x_admin_key: O
             "local_provider": local_result.get("provider", "none"),
             "online_provider": online_result.get("provider", "none"),
             "online_configured": online_result.get("configured", False),
+            "online_query_count": online_result.get("query_count", 0),
+            "online_raw_results": online_result.get("raw_results", 0),
+            "online_unique_results": online_result.get("unique_count", len(online_items)),
+            "discovery_lanes": online_result.get("lane_counts", {}),
             "local_error": local_result.get("error"), "online_error": online_result.get("error")
         },
         "notice": "Results combine local public business listings and online company discovery where configured. Prospects scoring 45 or above are saved to the cloud CRM. Email drafts are automatically prepared when a public business email is available and placed in Draft Approvals for manual validation. Prospects without a public email remain saved without an email draft. Nothing is sent automatically."
