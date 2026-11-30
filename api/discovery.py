@@ -206,10 +206,13 @@ async def discover_online_companies(offering_profile, place, limit=20, exclude_u
     signals = offering_profile.get("qualifying_signals") or []
     summary = offering_profile.get("offering_summary") or offering_profile.get("product_summary") or ""
     query = (
-        f"Find real companies and official company websites in or serving {place} "
-        f"that could benefit from this offering. Ideal customer categories: {', '.join(map(str, categories[:8]))}. "
+        "Find the strongest real-world prospective customer companies across the broadest "
+        "available market, without restricting discovery to a city, state, radius, or nearby area. "
+        "Prioritise companies by evidenced fit with this offering, relevant operational needs, "
+        "business activity, and credible public web presence. Ideal customer categories: "
+        f"{', '.join(map(str, categories[:8]))}. "
         f"Relevant needs or qualifying signals: {', '.join(map(str, signals[:8]))}. "
-        f"Offering: {summary}. Return company websites, not articles, directory pages or social profiles."
+        f"Offering: {summary}. Return official company websites, not articles, directory pages or social profiles."
     )
     try:
         from exa_py import Exa
@@ -237,7 +240,7 @@ async def discover_online_companies(offering_profile, place, limit=20, exclude_u
             records.append({
                 "name": title, "category": "company (web discovery)",
                 "website": website, "public_contact": None,
-                "location": _clean(place, 200), "description": _clean(snippet, 900),
+                "location": None, "description": _clean(snippet, 900),
                 "source_url": url, "source_type": "online", "discovery_sources": ["exa"],
             })
         return {"results": _dedupe(records)[:limit], "provider": "exa", "configured": True, "count": len(records)}
