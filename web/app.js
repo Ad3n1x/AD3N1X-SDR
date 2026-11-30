@@ -68,14 +68,12 @@ function init(){if(cfg.api)$("#api").value=cfg.api;$("#sender").value=cfg.sender
 const findMatchesButton=$("#findMatches");
 if(findMatchesButton) findMatchesButton.onclick=async()=>{
   const companyUrl=$("#productUrl").value.trim();
-  const place=$("#targetPlace").value.trim();
   if(!companyUrl){$("#productSearchMsg").textContent="Paste the website for your company or product first.";return;}
-  if(!place){$("#productSearchMsg").textContent="Enter a city or region where you want to find customers.";return;}
   findMatchesButton.disabled=true;
   $("#productSearchMsg").textContent="Analysing your offering, searching online companies and local businesses, then qualifying the matches…";
   $("#productSearchResults").innerHTML="";
   try{
-    const result=await cloudRequest("/discover-for-offering","POST",{company_url:companyUrl,place,limit:30});
+    const result=await cloudRequest("/discover-for-offering","POST",{company_url:companyUrl,limit:30});
     const profile=result.product_profile||{};
     const crm=await cloudRequest("/crm/prospects");
     leads=crm.results||[];
