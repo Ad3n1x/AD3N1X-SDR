@@ -214,6 +214,7 @@ async def discover_online_companies(offering_profile, place="global market", lim
     categories = [_clean(x, 120) for x in (offering_profile.get("ideal_customer_categories") or []) if _clean(x, 120)]
     signals = [_clean(x, 160) for x in (offering_profile.get("qualifying_signals") or []) if _clean(x, 160)]
     summary = _clean(offering_profile.get("offering_summary") or offering_profile.get("product_summary") or "", 700)
+    capabilities = [_clean(x, 160) for x in (offering_profile.get("evidenced_capabilities") or []) if _clean(x, 160)]
     excluded_domain = _domain(exclude_url)
     excluded_hosts = {
         "facebook.com", "instagram.com", "linkedin.com", "x.com", "youtube.com",
@@ -245,6 +246,15 @@ async def discover_online_companies(offering_profile, place="global market", lim
                 f"Find operating companies worldwide showing public evidence of this business need or signal: {signal}. "
                 "Identify official company websites and the evidence connecting the company to this need. "
                 "Do not apply city, state, country, distance, or radius filters. Offering: " + summary
+            )
+        })
+    for capability in capabilities[:3]:
+        lanes.append({
+            "name": "capability:" + capability,
+            "query": (
+                f"Find operating companies worldwide whose public operations indicate a potential need for: {capability}. "
+                "Return official company websites and specific public evidence of relevant workflows or operations. "
+                "Do not restrict by geography. Offering: " + summary
             )
         })
 
