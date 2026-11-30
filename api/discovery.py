@@ -31,19 +31,27 @@ def _domain(url):
 
 
 def _dedupe(items):
-    output, seen = [], set()
+    output, positions = [], {}
     for item in items:
         website = _domain(item.get("website") or "")
         name = _clean(item.get("name"), 200).casefold()
         location = _clean(item.get("location"), 200).casefold()
-        key = ("domain:" + website) if item.get("source_type") == "online" and website else "local:" + name + "|" + location
-        if not name or key in seen:
+        key = ("domain:" + website) if website else "name:" + name + "|" + location
+        if not name:
             continue
-        seen.add(key)
-        item["discovery_sources"] = item.get("discovery_sources") or [item.get("source_type", "local")]
-        output.append(item)
+        if key not in positions:
+            item["discovery_sources"] = list(item.get("discovery_sources") or [item.get("source_type", "unknown")])
+            item["discovery_lanes"] = list(item.get("discovery_lanes") or [])
+            positions[key] = len(output)
+            output.append(item)
+            continue
+        current = output[positions[key]]
+        current["discovery_sources"] = sorted(set(current.get("discovery_sources", []) + item.get("discovery_sources", [])))
+        current["discovery_lanes"] = sorted(set(current.get("discovery_lanes", []) + item.get("discovery_lanes", [])))
+        for field in ("website", "public_contact", "description", "location", "source_url", "category"):
+            if not current.get(field) and item.get(field):
+                current[field] = item[field]
     return output
-
 
 async def _geocode(place, client):
     if GEOAPIFY_KEY:
@@ -197,53 +205,101 @@ async def discover_local_businesses(place, limit=20, radius_km=10, category="all
                     "place": resolved_place, "error": f"Local business lookup failed: {exc.__class__.__name__}"}
 
 
-async def discover_online_companies(offering_profile, place, limit=20, exclude_url=""):
-    """Discover likely company websites through Exa's company-focused web search."""
+async def discover_online_companies(offering_profile, place="global market", limit=20, exclude_url=""):
+    """Run parallel, market-wide Exa searches across customer sectors and demand signals."""
     if not EXA_KEY:
-        return {"results": [], "provider": "exa", "configured": False,
-                "error": "EXA_API_KEY is not configured."}
-    categories = offering_profile.get("ideal_customer_categories") or []
-    signals = offering_profile.get("qualifying_signals") or []
-    summary = offering_profile.get("offering_summary") or offering_profile.get("product_summary") or ""
-    query = (
-        "Find the strongest real-world prospective customer companies across the broadest "
-        "available market, without restricting discovery to a city, state, radius, or nearby area. "
-        "Prioritise companies by evidenced fit with this offering, relevant operational needs, "
-        "business activity, and credible public web presence. Ideal customer categories: "
-        f"{', '.join(map(str, categories[:8]))}. "
-        f"Relevant needs or qualifying signals: {', '.join(map(str, signals[:8]))}. "
-        f"Offering: {summary}. Return official company websites, not articles, directory pages or social profiles."
-    )
+        return {"results": [], "provider": "exa_multi_query", "configured": False,
+                "error": "EXA_API_KEY is not configured.", "query_count": 0}
+
+    categories = [_clean(x, 120) for x in (offering_profile.get("ideal_customer_categories") or []) if _clean(x, 120)]
+    signals = [_clean(x, 160) for x in (offering_profile.get("qualifying_signals") or []) if _clean(x, 160)]
+    summary = _clean(offering_profile.get("offering_summary") or offering_profile.get("product_summary") or "", 700)
+    excluded_domain = _domain(exclude_url)
+    excluded_hosts = {
+        "facebook.com", "instagram.com", "linkedin.com", "x.com", "youtube.com",
+        "wikipedia.org", "yelp.com", "crunchbase.com", "zoominfo.com"
+    }
+
+    lanes = [{
+        "name": "broad_market",
+        "query": (
+            "Find real operating companies worldwide that are plausible prospective customers "
+            "for the following offering. Do not limit by country, city, state, distance, or radius. "
+            "Return official company websites and evidence of business activity. Exclude directories, "
+            "news articles, social profiles, and the offering company itself. Offering: " + summary
+        )
+    }]
+    for category in categories[:4]:
+        lanes.append({
+            "name": "industry:" + category,
+            "query": (
+                f"Find operating companies in the {category} sector that could benefit from this offering. "
+                "Search globally without geographic restrictions. Return official company websites and "
+                "evidence of relevant operations, scale, or customer-facing workflows. Offering: " + summary
+            )
+        })
+    for signal in signals[:4]:
+        lanes.append({
+            "name": "demand:" + signal,
+            "query": (
+                f"Find operating companies worldwide showing public evidence of this business need or signal: {signal}. "
+                "Identify official company websites and the evidence connecting the company to this need. "
+                "Do not apply city, state, country, distance, or radius filters. Offering: " + summary
+            )
+        })
+
+    # Keep provider load bounded while allowing independent discovery lanes to run concurrently.
+    per_lane = max(6, min(12, (limit + 1) // 2))
+    semaphore = asyncio.Semaphore(4)
     try:
         from exa_py import Exa
         exa = Exa(api_key=EXA_KEY)
-        result = await asyncio.to_thread(
-            exa.search, query, num_results=max(1, min(limit, 30)),
-            type="auto", category="company", contents={"highlights": True}
-        )
-        hits = getattr(result, "results", []) or []
-        excluded_domain = _domain(exclude_url)
-        records = []
-        excluded_hosts = {"facebook.com", "instagram.com", "linkedin.com", "x.com", "youtube.com", "wikipedia.org", "yelp.com"}
-        for hit in hits:
-            url = _clean(getattr(hit, "url", ""), 1000)
-            title = _clean(getattr(hit, "title", ""), 200)
-            domain = _domain(url)
-            if not url or not title or not domain or domain == excluded_domain:
+
+        async def run_lane(lane):
+            async with semaphore:
+                return await asyncio.to_thread(
+                    exa.search, lane["query"], num_results=per_lane,
+                    type="auto", category="company", contents={"highlights": True}
+                )
+
+        responses = await asyncio.gather(*(run_lane(lane) for lane in lanes), return_exceptions=True)
+        records, lane_counts, errors = [], {}, []
+        for lane, response in zip(lanes, responses):
+            if isinstance(response, Exception):
+                errors.append(lane["name"] + ":" + response.__class__.__name__)
+                lane_counts[lane["name"]] = 0
                 continue
-            if any(domain == x or domain.endswith("." + x) for x in excluded_hosts):
-                continue
-            highlights = getattr(hit, "highlights", None) or []
-            snippet = " ".join(str(x) for x in highlights) if highlights else getattr(hit, "text", "")
-            parsed = urlsplit(url)
-            website = f"{parsed.scheme or 'https'}://{parsed.netloc}"
-            records.append({
-                "name": title, "category": "company (web discovery)",
-                "website": website, "public_contact": None,
-                "location": None, "description": _clean(snippet, 900),
-                "source_url": url, "source_type": "online", "discovery_sources": ["exa"],
-            })
-        return {"results": _dedupe(records)[:limit], "provider": "exa", "configured": True, "count": len(records)}
+            hits = getattr(response, "results", []) or []
+            lane_counts[lane["name"]] = len(hits)
+            for hit in hits:
+                url = _clean(getattr(hit, "url", ""), 1000)
+                title = _clean(getattr(hit, "title", ""), 200)
+                domain = _domain(url)
+                if not url or not title or not domain or domain == excluded_domain:
+                    continue
+                if any(domain == host or domain.endswith("." + host) for host in excluded_hosts):
+                    continue
+                parsed = urlsplit(url)
+                if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                    continue
+                highlights = getattr(hit, "highlights", None) or []
+                snippet = " ".join(str(x) for x in highlights) if highlights else getattr(hit, "text", "")
+                records.append({
+                    "name": title, "category": "company (web discovery)",
+                    "website": f"{parsed.scheme}://{parsed.netloc}", "public_contact": None,
+                    "location": None, "description": _clean(snippet, 900),
+                    "source_url": url, "source_type": "online",
+                    "discovery_sources": ["exa"], "discovery_lanes": [lane["name"]],
+                })
+
+        unique = _dedupe(records)
+        return {
+            "results": unique[:max(limit * 2, limit)], "provider": "exa_multi_query",
+            "configured": True, "count": min(len(unique), max(limit * 2, limit)),
+            "raw_results": sum(lane_counts.values()), "unique_count": len(unique),
+            "query_count": len(lanes), "lane_counts": lane_counts,
+            "errors": errors,
+        }
     except Exception as exc:
-        return {"results": [], "provider": "exa", "configured": True,
-                "error": f"Online company search failed: {exc.__class__.__name__}"}
+        return {"results": [], "provider": "exa_multi_query", "configured": True,
+                "error": f"Online company search failed: {exc.__class__.__name__}", "query_count": 0}
